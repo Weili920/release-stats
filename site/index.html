@@ -556,7 +556,8 @@ function renderChart() {
     root.appendChild(svg('path', { d: `${line} L${pts[pts.length - 1][0].toFixed(1)} ${Y(0)} L${pts[0][0].toFixed(1)} ${Y(0)} Z`, class: 'area' }));
     root.appendChild(svg('path', { d: line, class: 'line' }));
   } else {
-    root.appendChild(svg('text', { x: L + pw / 2, y: T + 14, 'text-anchor': 'middle', class: 'empty' }, tr('oneDay')));
+    // Low in the plot: the single point sits near the top (it is the axis' maximum).
+    root.appendChild(svg('text', { x: L + pw / 2, y: Y(0) - 14, 'text-anchor': 'middle', class: 'empty' }, tr('oneDay')));
   }
   const lastPt = pts[pts.length - 1];
   root.appendChild(svg('circle', { cx: lastPt[0], cy: lastPt[1], r: 4, class: 'dot' }));
