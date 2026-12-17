@@ -1,0 +1,94 @@
+# Tests on every push to main and every pull request. Once a day (and by hand, Run workflow):
+# today's download counts go into history.json on the data branch. After either, the dashboard in
+# site/ goes to GitHub Pages together with that history.
+name: site
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '50 15 * * *'   # 23:50 in Taiwan: the day's last count
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: node tests/snapshot.test.mjs
+      - run: node tests/page.test.js
+
+  snapshot:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # push to the data branch
+      actions: write    # keep this schedule enabled
+    concurrency: snapshot
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Record today's counts on the data branch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SNAPSHOT_TZ: Asia/Taipei
+        run: |
+          set -euo pipefail
+          git config --global user.name 'github-actions[bot]'
+          git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --depth=1 origin data
+          git worktree add --detach data FETCH_HEAD
+          node tools/snapshot.mjs --owner "$GITHUB_REPOSITORY_OWNER" --file data/history.json
+          cd data
+          git add history.json
+          if git diff --cached --quiet; then
+            echo 'No change'
+          else
+            git commit -q -m "Snapshot $(TZ=$SNAPSHOT_TZ date +%F)"
+            git push origin HEAD:data
+          fi
+      # GitHub turns off a schedule after 60 days without activity in the repo; enabling it again
+      # from here keeps the daily record going.
+      - name: Keep the schedule on
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/site.yml/enable" || true
+
+  deploy:
+    needs: [test, snapshot]
+    if: >-
+      always() && needs.test.result == 'success' && needs.snapshot.result != 'failure' &&
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Put the history in the site
+        run: |
+          mkdir -p site/data
+          if git fetch --depth=1 origin data; then git show FETCH_HEAD:history.json > site/data/history.json; fi
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v5

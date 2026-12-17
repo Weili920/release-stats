@@ -1,0 +1,813 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Download counts of every GitHub release, per repo and version, with a daily history.">
+<title>Release downloads</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #0e1014;
+    --card: #16191f;
+    --card-2: #1d2128;
+    --line: #2a2e36;
+    --line-soft: #20242b;
+    --grid: #262a32;
+    --ink: #e8ebf0;
+    --ink-2: #c3c9d4;
+    --muted: #8f96a1;
+    --faint: #6b717c;
+    --series: #338ced;       /* dataviz slot 1, dark step */
+    --series-soft: rgb(51 140 237 / .14);
+    --good: #0aac23;
+    --warn: #fbb315;
+    --critical: #dc3c3d;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body { margin: 0; color: var(--ink); background: var(--bg);
+         font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Microsoft JhengHei UI", "PingFang TC", sans-serif; }
+  [hidden] { display: none !important; }
+  button, input, select { font: inherit; color: inherit; }
+  a { color: #8fb4ff; }
+  :focus-visible { outline: 2px solid var(--series); outline-offset: 2px; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 22px 20px 40px; display: flex; flex-direction: column; gap: 16px; }
+
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .brand img { width: 34px; height: 34px; }
+  .brand h1 { margin: 0; font-size: 20px; font-weight: 650; line-height: 1.2; }
+  .brand .who { font-size: 13px; color: var(--muted); }
+  .brand .who a { color: var(--ink-2); text-decoration: none; }
+  .brand .who a:hover { text-decoration: underline; }
+  .tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 8px; border: 1px solid var(--line);
+         background: var(--card); color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+  .btn:hover { background: var(--card-2); color: var(--ink); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .input { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: #12151a; width: 170px; }
+  .input:focus { outline: none; border-color: var(--series); }
+
+  .note { padding: 9px 13px; border-radius: 10px; font-size: 13px; color: var(--ink-2); background: var(--card); border: 1px solid var(--line-soft);
+          display: flex; gap: 8px; align-items: flex-start; }
+  .note.warn { border-color: rgb(251 179 21 / .35); background: rgb(251 179 21 / .07); }
+  .note.bad { border-color: rgb(220 60 61 / .45); background: rgb(220 60 61 / .08); }
+  .note .ic { flex: none; font-weight: 700; }
+  .note.warn .ic { color: var(--warn); }
+  .note.bad .ic { color: var(--critical); }
+
+  .tiles { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 12px; }
+  .tile { padding: 14px 16px; border-radius: 12px; background: var(--card); border: 1px solid var(--line-soft); min-width: 0; }
+  .tile .lbl { font-size: 12.5px; color: var(--muted); }
+  .tile .num { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.25; margin-top: 2px; }
+  .tile.hero .num { font-size: 36px; }
+  .tile .sub { font-size: 12px; color: var(--faint); margin-top: 2px; }
+
+  .card { border-radius: 14px; background: var(--card); border: 1px solid var(--line-soft); padding: 16px 18px; min-width: 0; }
+  .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .card h2 { margin: 0; font-size: 15px; font-weight: 650; }
+  .filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  select.input { width: auto; max-width: 220px; cursor: pointer; }
+  select option { background: var(--card); }
+  .seg { display: inline-flex; padding: 2px; border-radius: 8px; background: #12151a; border: 1px solid var(--line); }
+  .seg button { padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; font-size: 13px; }
+  .seg button:hover { color: var(--ink); }
+  .seg button[aria-pressed=true] { background: var(--card-2); color: var(--ink); }
+
+  .chart { position: relative; height: 270px; touch-action: pan-y; }
+  .chart svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  .chart .axis { fill: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .chart .grid { stroke: var(--grid); stroke-width: 1; }
+  .chart .base { stroke: #3a3f49; stroke-width: 1; }
+  .chart .line { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .chart .area { fill: var(--series-soft); }
+  .chart .hair { stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 3 3; }
+  .chart .dot { fill: var(--series); stroke: var(--card); stroke-width: 2; }
+  .chart .end { fill: var(--ink-2); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .chart .empty { fill: var(--muted); font-size: 13px; }
+  .tip { position: absolute; z-index: 2; pointer-events: none; padding: 7px 10px; border-radius: 8px; background: #262b34; border: 1px solid #343a45;
+         box-shadow: 0 8px 24px rgb(0 0 0 / .45); font-size: 12.5px; white-space: nowrap; }
+  .tip b { display: block; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .tip .k { display: inline-block; width: 12px; height: 2px; background: var(--series); vertical-align: middle; margin-right: 6px; }
+  .tip .s { color: var(--muted); }
+
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: 8px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
+  th.n, td.n { text-align: right; }
+  tbody tr.repo { cursor: pointer; }
+  tbody tr.repo:hover { background: #1a1e25; }
+  tbody tr.repo.sel { background: rgb(51 140 237 / .10); }
+  td.name { font-weight: 600; white-space: nowrap; }
+  td.name a { color: var(--ink); text-decoration: none; }
+  td.name a:hover { text-decoration: underline; }
+  .barcell { display: grid; grid-template-columns: minmax(40px, 1fr) auto; align-items: center; gap: 10px; min-width: 160px; }
+  .bar { height: 10px; border-radius: 0 4px 4px 0; background: var(--series); min-width: 2px; }
+  .bartrack { display: flex; align-items: center; }
+  .barcell .v { font-weight: 600; min-width: 3ch; text-align: right; }
+  .up { color: var(--ink-2); }
+  .zero { color: var(--faint); }
+  .tag { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12.5px; }
+  .pill { display: inline-block; padding: 0 7px; border-radius: 9px; font-size: 11.5px; border: 1px solid var(--line); color: var(--muted); }
+  .pill.cur { color: var(--ink-2); border-color: rgb(10 172 35 / .5); }
+  .pill.cur::before { content: "\25CF  "; color: var(--good); font-size: 9px; vertical-align: 1px; }
+  .versions { margin-top: 14px; }
+  .versions h3 { margin: 0 0 6px; font-size: 13.5px; font-weight: 650; }
+  .empty-msg { color: var(--muted); padding: 14px 4px; }
+
+  footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--faint); }
+  footer .langs button { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 4px; }
+  footer .langs button[aria-pressed=true] { color: var(--ink); text-decoration: underline; }
+
+  @media (max-width: 760px) {
+    .tiles { grid-template-columns: 1fr 1fr; }
+    .tile.hero { grid-column: 1 / 3; }
+    .chart { height: 220px; }
+    .hide-s { display: none; }
+    td, th { padding: 7px 6px; }
+    .barcell { min-width: 110px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <img src="icon.svg" alt="">
+      <div>
+        <h1 data-t="title"></h1>
+        <div class="who" id="who"></div>
+      </div>
+    </div>
+    <div class="tools">
+      <form id="userForm"><input id="userIn" class="input" spellcheck="false" autocomplete="off" data-ph="otherUser" aria-label="GitHub user"></form>
+      <button id="liveBtn" class="btn" data-t="live"></button>
+    </div>
+  </header>
+
+  <div id="note" class="note" hidden><span class="ic"></span><span class="tx"></span></div>
+
+  <section class="tiles">
+    <div class="tile hero"><div class="lbl" data-t="allTime"></div><div class="num" id="tAll">–</div><div class="sub" data-t="allTimeSub"></div></div>
+    <div class="tile"><div class="lbl" data-t="last7"></div><div class="num" id="t7">–</div><div class="sub" id="t7s"></div></div>
+    <div class="tile"><div class="lbl" data-t="last30"></div><div class="num" id="t30">–</div><div class="sub" id="t30s"></div></div>
+    <div class="tile"><div class="lbl" data-t="repos"></div><div class="num" id="tRepos">–</div><div class="sub" id="tReposS"></div></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2 id="trendTitle"></h2>
+      <div class="filters">
+        <select id="repoSel" class="input" aria-label="Repo"></select>
+        <div class="seg" id="range">
+          <button data-v="30" data-t="r30"></button>
+          <button data-v="90" data-t="r90"></button>
+          <button data-v="365" data-t="r365"></button>
+          <button data-v="0" data-t="rAll"></button>
+        </div>
+      </div>
+    </div>
+    <div id="chart" class="chart" tabindex="0" role="img"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2 data-t="byRepo"></h2></div>
+    <div style="overflow-x: auto">
+      <table>
+        <thead><tr>
+          <th data-t="colRepo"></th>
+          <th data-t="colAll"></th>
+          <th data-t="colLatest" class="hide-s"></th>
+          <th class="n" data-t="col7"></th>
+          <th class="n hide-s" data-t="col30"></th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div id="noRepos" class="empty-msg" hidden data-t="noRepos"></div>
+    <div id="versions" class="versions" hidden>
+      <h3 id="vTitle"></h3>
+      <div style="overflow-x: auto">
+        <table>
+          <thead><tr>
+            <th data-t="colVersion"></th>
+            <th class="n" data-t="colDownloads"></th>
+            <th data-t="colFirst" class="hide-s"></th>
+            <th data-t="colLast"></th>
+            <th data-t="colState"></th>
+          </tr></thead>
+          <tbody id="vRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span id="foot"></span>
+    <span class="langs"><button data-lang="en">English</button>·<button data-lang="zh">繁體中文</button></span>
+  </footer>
+</div>
+
+<script>
+'use strict';
+// ---------- core (pure: no DOM) ----------
+const WORDS = {
+  en: {
+    title: 'Release downloads', by: 'by {1}', live: 'Check live counts', liveBusy: 'Checking…', otherUser: 'Another GitHub user…',
+    allTime: 'All-time downloads', allTimeSub: 'every version, deleted ones included',
+    last7: 'Last 7 days', last30: 'Last 30 days', repos: 'Repos with releases', nVersions: '{1} version|{1} versions',
+    sinceFirst: 'since {1} (first record)', vsDate: 'since {1}', noHistory: 'no history yet',
+    trendAll: 'Downloads over time, all repos', trendRepo: 'Downloads over time, {1}', allRepos: 'All repos',
+    r30: '30 days', r90: '90 days', r365: '1 year', rAll: 'All',
+    byRepo: 'By repo', colRepo: 'Repo', colAll: 'All-time', colLatest: 'Latest version', col7: '7 days', col30: '30 days',
+    colVersion: 'Version', colDownloads: 'Downloads', colFirst: 'First seen', colLast: 'Last seen', colState: 'Status',
+    current: 'current', deleted: 'deleted', versionsOf: 'Versions of {1}', noRepos: 'No releases found.',
+    oneDay: 'One point so far: a new one is recorded every day.', chartLabel: '{1} downloads on {2}',
+    tipDelta: '+{1} that day', tipLive: 'live, not saved',
+    stale: 'The newest record is from {1}, {2} days ago: the daily run may have stopped. Run the “site” workflow again on GitHub to restart it.',
+    liveNote: 'Including live counts from GitHub at {1} (not saved).', liveOnly: 'Live counts for {1}: there is no history for this user, only today.',
+    noData: 'No history yet. Check live counts, or wait for the first daily record.',
+    rateLimit: 'GitHub allows 60 requests an hour from your network without signing in, and they are used up. Try again after {1}.',
+    notFound: 'GitHub has no user “{1}”.', fetchFail: 'Couldn’t reach GitHub: {1}',
+    foot: 'Counts come from the GitHub API (each release’s asset downloads), recorded once a day. A deleted release keeps its last count.',
+    source: 'Source',
+  },
+  zh: {
+    title: 'Release 下載數', by: '{1}', live: '查看即時數字', liveBusy: '查詢中…', otherUser: '其他 GitHub 使用者…',
+    allTime: '累計下載', allTimeSub: '所有版本，含已刪除的',
+    last7: '最近 7 天', last30: '最近 30 天', repos: '有 Release 的 repo', nVersions: '{1} 個版本',
+    sinceFirst: '從 {1} 起（第一筆紀錄）', vsDate: '從 {1} 起', noHistory: '還沒有歷史紀錄',
+    trendAll: '下載趨勢：所有 repo', trendRepo: '下載趨勢：{1}', allRepos: '所有 repo',
+    r30: '30 天', r90: '90 天', r365: '1 年', rAll: '全部',
+    byRepo: '各 repo', colRepo: 'Repo', colAll: '累計', colLatest: '最新版本', col7: '7 天', col30: '30 天',
+    colVersion: '版本', colDownloads: '下載數', colFirst: '首次記錄', colLast: '最後記錄', colState: '狀態',
+    current: '現有', deleted: '已刪除', versionsOf: '{1} 的各版本', noRepos: '找不到任何 Release。',
+    oneDay: '目前只有一筆：之後每天會記一筆。', chartLabel: '{2} 累計 {1} 次下載',
+    tipDelta: '當天 +{1}', tipLive: '即時，未儲存',
+    stale: '最新紀錄是 {1}（{2} 天前）：每日紀錄可能停了。到 GitHub 重新執行「site」工作流程即可恢復。',
+    liveNote: '已加上 GitHub 的即時數字（{1}，不會儲存）。', liveOnly: '{1} 的即時數字：這個使用者沒有歷史紀錄，只有今天。',
+    noData: '還沒有歷史紀錄。可以先查看即時數字，或等第一筆每日紀錄。',
+    rateLimit: '未登入時 GitHub 每小時只允許你的網路 60 次請求，已經用完了。請在 {1} 之後再試。',
+    notFound: 'GitHub 上沒有使用者「{1}」。', fetchFail: '連不上 GitHub：{1}',
+    foot: '數字來自 GitHub API（每個 Release 附件的下載次數），每天記錄一次。刪除的 Release 保留最後一次的數字。',
+    source: '原始碼',
+  },
+};
+let lang = 'en';
+function setLang(l) { lang = Object.prototype.hasOwnProperty.call(WORDS, l) ? l : 'en'; }
+// The browser's first language: Traditional Chinese for zh-Hant, zh-TW, zh-HK, zh-MO; else English.
+function pickLang(list) {
+  const top = String((list && list[0]) || '').toLowerCase();
+  return /^zh(-|$)/.test(top) && !/hans|-cn|-sg/.test(top) && (/hant|-tw|-hk|-mo/.test(top) || top === 'zh') ? 'zh' : 'en';
+}
+function tr(key, ...args) {
+  let s = WORDS[lang][key];
+  if (s === undefined) s = WORDS.en[key];
+  if (s === undefined) return key;
+  if (s.includes('|')) {
+    const n = args.find(a => typeof a === 'number');
+    s = s.split('|')[n === 1 ? 0 : 1];
+  }
+  return s.replace(/\{(\d)\}/g, (m, i) => (args[i - 1] === undefined ? m : String(args[i - 1])));
+}
+
+function fmt(n) { return Number(n || 0).toLocaleString(lang === 'zh' ? 'zh-TW' : 'en-US'); }
+
+// "YYYY-MM-DD" <-> days since 1970.
+function dayNum(d) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || '');
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000 : NaN;
+}
+function dayStr(n) { return new Date(n * 86400000).toISOString().slice(0, 10); }
+function localDay(t) {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// "Dec 17" / "12/17"; with the year: "Dec 17, 2026" / "2026/12/17".
+function dateLabel(d, withYear) {
+  const [y, m, day] = d.split('-').map(Number);
+  if (lang === 'zh') return (withYear ? `${y}/` : '') + `${m}/${day}`;
+  return `${MONTHS[m - 1]} ${day}` + (withYear ? `, ${y}` : '');
+}
+
+// Version order: numbers compare as numbers ("v1.10.0" after "v1.9.0"); a pre-release
+// ("v2.0.0-beta") comes before its release.
+function compareVersions(a, b) {
+  const parse = v => {
+    const s = String(v).replace(/^v/i, '');
+    const dash = s.indexOf('-');
+    return { nums: (dash < 0 ? s : s.slice(0, dash)).split(/[^0-9]+/).filter(Boolean).map(Number), pre: dash >= 0 ? s.slice(dash + 1) : '' };
+  };
+  const x = parse(a), y = parse(b);
+  for (let i = 0; i < Math.max(x.nums.length, y.nums.length); i++) {
+    const d = (x.nums[i] || 0) - (y.nums[i] || 0);
+    if (d) return d;
+  }
+  if (x.pre !== y.pre) {
+    if (!x.pre) return 1;
+    if (!y.pre) return -1;
+    return x.pre < y.pre ? -1 : 1;
+  }
+  return String(a).localeCompare(String(b));
+}
+
+// The history read for the page. A deleted release keeps its last count, and a count never goes
+// down, so totals only grow.
+//   dates: ['YYYY-MM-DD'...], live: whether the last day is a live (unsaved) one,
+//   totals: all repos' downloads on each date,
+//   repos: [{ name, series (per date), all, latest (tag or ''), latestCount, tags: [{ tag, count, first, last, current }] }]
+function buildModel(history) {
+  const days = ((history && history.days) || []).filter(x => !isNaN(dayNum(x.d))).slice()
+    .sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0));
+  const dates = days.map(x => x.d);
+  const byName = new Map(), known = new Map(), totals = [];
+  days.forEach((day, i) => {
+    for (const [name, tags] of Object.entries(day.r || {})) {
+      if (!byName.has(name)) {
+        byName.set(name, { name, series: new Array(i).fill(0), tagMap: new Map() });
+        known.set(name, new Map());
+      }
+      const R = byName.get(name), K = known.get(name);
+      for (const [tag, n] of Object.entries(tags || {})) {
+        const c = Math.max(0, Math.floor(Number(n) || 0));
+        K.set(tag, Math.max(K.get(tag) || 0, c));
+        const T = R.tagMap.get(tag) || { tag, count: 0, first: day.d, last: day.d };
+        T.count = K.get(tag);
+        T.last = day.d;
+        R.tagMap.set(tag, T);
+      }
+    }
+    let total = 0;
+    for (const [name, R] of byName) {
+      let s = 0;
+      for (const c of known.get(name).values()) s += c;
+      R.series[i] = s;
+      total += s;
+    }
+    totals.push(total);
+  });
+  const lastDay = days.length ? days[days.length - 1] : null;
+  const repos = [...byName.values()].map(R => {
+    const present = new Set(Object.keys((lastDay && lastDay.r && lastDay.r[R.name]) || {}));
+    const tags = [...R.tagMap.values()].map(T => ({ ...T, current: present.has(T.tag) }))
+      .sort((a, b) => compareVersions(b.tag, a.tag));
+    const cur = tags.filter(T => T.current);
+    const latest = (cur.length ? cur : tags)[0];
+    return { name: R.name, series: R.series, all: R.series[R.series.length - 1] || 0, latest: latest ? latest.tag : '',
+             latestCount: latest ? latest.count : 0, tags };
+  }).sort((a, b) => b.all - a.all || a.name.localeCompare(b.name));
+  return { owner: (history && history.owner) || '', dates, totals, repos, live: !!(lastDay && lastDay.live) };
+}
+
+// How much a series grew over the last `days` days: { value, from (the date compared with),
+// partial (the history is shorter, so it is since the first record) }.
+function growth(series, dates, days) {
+  if (!dates.length) return { value: 0, from: '', partial: true };
+  const last = dates.length - 1, edge = dayNum(dates[last]) - days;
+  let j = -1;
+  for (let i = last; i >= 0; i--) if (dayNum(dates[i]) <= edge) { j = i; break; }
+  const partial = j < 0;
+  if (partial) j = 0;
+  return { value: series[last] - series[j], from: dates[j], partial };
+}
+
+// The index of the first date within the last `days` days (0 = all).
+function rangeStart(dates, days) {
+  if (!days || !dates.length) return 0;
+  const edge = dayNum(dates[dates.length - 1]) - days;
+  const i = dates.findIndex(d => dayNum(d) > edge);
+  return i < 0 ? 0 : i;
+}
+
+// Round steps for an axis from 0 to at least `max`: 1, 2 or 5 times a power of ten.
+function niceTicks(max, count = 4) {
+  if (!(max > 0)) return [0, 1];
+  const raw = max / count, pow = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = Math.max(1, [1, 2, 5, 10].map(k => k * pow).find(x => x >= raw));  // counts are whole numbers
+  const ticks = [];
+  for (let v = 0; ; v += step) {
+    ticks.push(v);
+    if (v >= max) return ticks;
+  }
+}
+
+// The history with a live day in it: today's counts, replacing a record of the same date.
+function withLive(history, r, now) {
+  const d = localDay(now);
+  const days = ((history && history.days) || []).filter(x => x.d !== d).concat([{ d, t: now, r, live: true }]);
+  return { owner: (history && history.owner) || '', days };
+}
+
+// Days between the newest record and today (0 = today).
+function staleDays(lastDate, today) { return Math.round(dayNum(today) - dayNum(lastDate)); }
+
+// A repo's releases from the API -> { tag: downloads }, drafts left out (as tools/snapshot.mjs).
+function releaseCounts(releases) {
+  const out = {};
+  for (const r of releases) {
+    if (r.draft || !r.tag_name) continue;
+    out[r.tag_name] = (out[r.tag_name] || 0) + (r.assets || []).reduce((n, a) => n + (Number(a.download_count) || 0), 0);
+  }
+  return out;
+}
+
+function nextLink(link) {
+  const m = /<([^>]+)>;\s*rel="next"/.exec(link || '');
+  return m ? m[1] : null;
+}
+
+function validUser(s) { return /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(s || ''); }
+
+// ---------- page ----------
+const $ = id => document.getElementById(id);
+const SVG = 'http://www.w3.org/2000/svg';
+let history = null;    // as loaded (plus a live day once asked)
+let model = buildModel(null);
+let repoPick = '';     // '' = all repos
+let range = 30;
+let viewOwner = '';
+let liveAt = 0;
+let noteState = null;  // { cls, key, args }
+
+function store(k, v) { try { localStorage.setItem('release-stats:' + k, v); } catch {} }
+function recall(k) { try { return localStorage.getItem('release-stats:' + k); } catch { return null; } }
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function svg(tag, attrs, text) {
+  const e = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function note(cls, key, ...args) {
+  noteState = key ? { cls, key, args } : null;
+  const n = $('note');
+  n.hidden = !key;
+  if (!key) return;
+  n.className = 'note' + (cls ? ' ' + cls : '');
+  n.querySelector('.ic').textContent = cls === 'bad' ? '✕' : cls === 'warn' ? '!' : 'i';
+  n.querySelector('.tx').textContent = tr(key, ...args);
+}
+
+function applyLang() {
+  document.documentElement.lang = lang === 'zh' ? 'zh-Hant-TW' : 'en';
+  document.title = tr('title') + (viewOwner ? ' · ' + viewOwner : '');
+  document.querySelectorAll('[data-t]').forEach(e => { e.textContent = tr(e.dataset.t); });
+  document.querySelectorAll('[data-ph]').forEach(e => { e.placeholder = tr(e.dataset.ph); });
+  document.querySelectorAll('footer [data-lang]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
+  $('foot').textContent = tr('foot') + ' ';
+  const src = el('a', '', tr('source'));
+  src.href = 'https://github.com/Weili920/release-stats';
+  $('foot').appendChild(src);
+  if (noteState) note(noteState.cls, noteState.key, ...noteState.args);
+  render();
+}
+
+function render() {
+  const who = $('who');
+  who.textContent = '';
+  if (viewOwner) {
+    const a = el('a', '', viewOwner);
+    a.href = 'https://github.com/' + encodeURIComponent(viewOwner);
+    const [pre, post] = (WORDS[lang].by || '{1}').split('{1}');
+    who.append(pre, a, post || '');
+  }
+  $('liveBtn').textContent = tr('live');
+  renderTiles();
+  renderPicker();
+  renderChart();
+  renderTable();
+}
+
+function renderTiles() {
+  const m = model, has = m.dates.length > 0;
+  $('tAll').textContent = has ? fmt(m.totals[m.totals.length - 1]) : '–';
+  for (const [id, days] of [['t7', 7], ['t30', 30]]) {
+    const g = growth(m.totals, m.dates, days);
+    $(id).textContent = has ? (g.value > 0 ? '+' : '') + fmt(g.value) : '–';
+    $(id + 's').textContent = !has ? tr('noHistory') : g.partial ? tr('sinceFirst', dateLabel(g.from, true)) : tr('vsDate', dateLabel(g.from, true));
+  }
+  $('tRepos').textContent = has ? fmt(m.repos.length) : '–';
+  $('tReposS').textContent = has ? tr('nVersions', m.repos.reduce((n, r) => n + r.tags.length, 0)) : '';
+}
+
+function renderPicker() {
+  const s = $('repoSel');
+  s.textContent = '';
+  s.appendChild(new Option(tr('allRepos'), ''));
+  for (const r of model.repos) s.appendChild(new Option(r.name, r.name));
+  if (!model.repos.some(r => r.name === repoPick)) repoPick = '';
+  s.value = repoPick;
+  document.querySelectorAll('#range button').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === range)));
+  $('trendTitle').textContent = repoPick ? tr('trendRepo', repoPick) : tr('trendAll');
+}
+
+let chartGeom = null;
+function renderChart() {
+  const box = $('chart');
+  box.textContent = '';
+  const W = Math.max(280, box.clientWidth), H = box.clientHeight || 270;
+  const root = svg('svg', { viewBox: `0 0 ${W} ${H}` });
+  box.appendChild(root);
+  const all = repoPick ? (model.repos.find(r => r.name === repoPick) || { series: [] }).series : model.totals;
+  const from = rangeStart(model.dates, range);
+  const dates = model.dates.slice(from), vals = all.slice(from);
+  chartGeom = null;
+  if (!dates.length) {
+    root.appendChild(svg('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', class: 'empty' }, tr('noHistory')));
+    box.setAttribute('aria-label', tr('noHistory'));
+    return;
+  }
+  const max = Math.max(...vals), ticks = niceTicks(max), top = ticks[ticks.length - 1] || 1;
+  const L = 8 + Math.max(...ticks.map(t => fmt(t).length)) * 7.2, R = 60, T = 12, B = 26;
+  const pw = W - L - R, ph = H - T - B;
+  const x0 = dayNum(dates[0]), x1 = dayNum(dates[dates.length - 1]), span = Math.max(1, x1 - x0);
+  const X = d => L + (dates.length === 1 ? pw / 2 : ((dayNum(d) - x0) / span) * pw);
+  const Y = v => T + ph - (v / top) * ph;
+  for (const t of ticks) {
+    root.appendChild(svg('line', { x1: L, x2: L + pw, y1: Y(t), y2: Y(t), class: t === 0 ? 'base' : 'grid' }));
+    root.appendChild(svg('text', { x: L - 8, y: Y(t) + 4, 'text-anchor': 'end', class: 'axis' }, fmt(t)));
+  }
+  // Date labels: up to 6, evenly spread, never overlapping.
+  const n = Math.min(6, dates.length), used = [];
+  for (let k = 0; k < n; k++) {
+    const i = n === 1 ? 0 : Math.round((k * (dates.length - 1)) / (n - 1));
+    const x = X(dates[i]);
+    if (used.some(u => Math.abs(u - x) < 70)) continue;
+    used.push(x);
+    const anchor = dates.length === 1 ? 'middle' : k === 0 ? 'start' : k === n - 1 ? 'end' : 'middle';
+    const year = k === 0 || dates[i].slice(0, 4) !== dates[0].slice(0, 4);
+    root.appendChild(svg('text', { x, y: H - 6, 'text-anchor': anchor, class: 'axis' },
+      model.live && i + from === model.dates.length - 1 ? dateLabel(dates[i], false) + '*' : dateLabel(dates[i], year && span > 300)));
+  }
+  const pts = dates.map((d, i) => [X(d), Y(vals[i])]);
+  if (pts.length > 1) {
+    const line = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
+    root.appendChild(svg('path', { d: `${line} L${pts[pts.length - 1][0].toFixed(1)} ${Y(0)} L${pts[0][0].toFixed(1)} ${Y(0)} Z`, class: 'area' }));
+    root.appendChild(svg('path', { d: line, class: 'line' }));
+  } else {
+    root.appendChild(svg('text', { x: L + pw / 2, y: T + 14, 'text-anchor': 'middle', class: 'empty' }, tr('oneDay')));
+  }
+  const lastPt = pts[pts.length - 1];
+  root.appendChild(svg('circle', { cx: lastPt[0], cy: lastPt[1], r: 4, class: 'dot' }));
+  root.appendChild(svg('text', { x: lastPt[0] + 9, y: lastPt[1] + 4, class: 'end' }, fmt(vals[vals.length - 1])));
+  const hair = svg('line', { y1: T, y2: T + ph, class: 'hair', visibility: 'hidden' });
+  const hov = svg('circle', { r: 5, class: 'dot', visibility: 'hidden' });
+  root.append(hair, hov);
+  chartGeom = { dates, vals, pts, from, hair, hov, W };
+  box.setAttribute('aria-label', tr('chartLabel', fmt(vals[vals.length - 1]), dateLabel(dates[dates.length - 1], true)));
+}
+
+let tipIndex = -1;
+function showTip(i) {
+  const g = chartGeom, box = $('chart');
+  let tip = box.querySelector('.tip');
+  if (!g || i < 0) {
+    if (tip) tip.remove();
+    if (g) { g.hair.setAttribute('visibility', 'hidden'); g.hov.setAttribute('visibility', 'hidden'); }
+    tipIndex = -1;
+    return;
+  }
+  tipIndex = i;
+  const [x, y] = g.pts[i];
+  g.hair.setAttribute('x1', x);
+  g.hair.setAttribute('x2', x);
+  g.hair.setAttribute('visibility', 'visible');
+  g.hov.setAttribute('cx', x);
+  g.hov.setAttribute('cy', y);
+  g.hov.setAttribute('visibility', 'visible');
+  if (!tip) { tip = el('div', 'tip'); box.appendChild(tip); }
+  tip.textContent = '';
+  tip.appendChild(el('b', '', fmt(g.vals[i])));
+  const row = el('div');
+  row.appendChild(el('span', 'k'));
+  row.append(repoPick || tr('allRepos'));
+  tip.appendChild(row);
+  const all = i + g.from, series = repoPick ? model.repos.find(r => r.name === repoPick).series : model.totals;
+  const isLive = model.live && all === model.dates.length - 1;
+  const sub = [dateLabel(g.dates[i], true)];
+  if (all > 0) sub.push(tr('tipDelta', fmt(series[all] - series[all - 1])));
+  if (isLive) sub.push(tr('tipLive'));
+  tip.appendChild(el('div', 's', sub.join(' · ')));
+  const w = tip.offsetWidth;
+  tip.style.left = Math.min(Math.max(0, x + 12 + w > g.W ? x - 12 - w : x + 12), g.W - w) + 'px';
+  tip.style.top = Math.max(0, y - 56) + 'px';
+}
+
+function nearest(px) {
+  const g = chartGeom;
+  if (!g) return -1;
+  let best = 0;
+  g.pts.forEach((p, i) => { if (Math.abs(p[0] - px) < Math.abs(g.pts[best][0] - px)) best = i; });
+  return best;
+}
+
+function renderTable() {
+  const rows = $('rows');
+  rows.textContent = '';
+  const max = Math.max(1, ...model.repos.map(r => r.all));
+  for (const r of model.repos) {
+    const tr_ = el('tr', 'repo' + (r.name === repoPick ? ' sel' : ''));
+    tr_.dataset.repo = r.name;
+    tr_.tabIndex = 0;
+    const name = el('td', 'name');
+    const a = el('a', '', r.name);
+    a.href = `https://github.com/${encodeURIComponent(model.owner)}/${encodeURIComponent(r.name)}/releases`;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    name.appendChild(a);
+    tr_.appendChild(name);
+    const cell = el('td'), bc = el('div', 'barcell'), track = el('div', 'bartrack'), bar = el('div', 'bar');
+    bar.style.width = (r.all / max) * 100 + '%';
+    if (!r.all) bar.style.opacity = '.35';
+    track.appendChild(bar);
+    bc.append(track, el('span', 'v', fmt(r.all)));
+    cell.appendChild(bc);
+    tr_.appendChild(cell);
+    const latest = el('td', 'hide-s');
+    if (r.latest) {
+      latest.appendChild(el('span', 'tag', r.latest));
+      latest.append(' ');
+      latest.appendChild(el('span', 'zero', '(' + fmt(r.latestCount) + ')'));
+    }
+    tr_.appendChild(latest);
+    for (const days of [7, 30]) {
+      const g = growth(r.series, model.dates, days);
+      tr_.appendChild(el('td', 'n ' + (g.value > 0 ? 'up' : 'zero') + (days === 30 ? ' hide-s' : ''), (g.value > 0 ? '+' : '') + fmt(g.value)));
+    }
+    rows.appendChild(tr_);
+  }
+  $('noRepos').hidden = model.repos.length > 0 || !model.dates.length;
+  const r = model.repos.find(x => x.name === repoPick);
+  $('versions').hidden = !r;
+  if (!r) return;
+  $('vTitle').textContent = tr('versionsOf', r.name);
+  const v = $('vRows');
+  v.textContent = '';
+  for (const T of r.tags) {
+    const row = el('tr');
+    row.appendChild(el('td', 'tag', T.tag));
+    row.appendChild(el('td', 'n', fmt(T.count)));
+    row.appendChild(el('td', 'hide-s', dateLabel(T.first, true)));
+    row.appendChild(el('td', '', dateLabel(T.last, true)));
+    const st = el('td');
+    st.appendChild(el('span', 'pill' + (T.current ? ' cur' : ''), T.current ? tr('current') : tr('deleted')));
+    row.appendChild(st);
+    v.appendChild(row);
+  }
+}
+
+function pickRepo(name) {
+  repoPick = repoPick === name ? '' : name;
+  render();
+}
+
+// ---------- GitHub ----------
+async function getAll(url) {
+  const out = [];
+  for (let next = url; next;) {
+    const res = await fetch(next, { headers: { Accept: 'application/vnd.github+json' } });
+    if (res.status === 403 || res.status === 429) {
+      const reset = Number(res.headers.get('x-ratelimit-reset')) * 1000;
+      const e = new Error('rate');
+      e.reset = reset || Date.now() + 3600000;
+      throw e;
+    }
+    if (res.status === 404) throw new Error('404');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    out.push(...(await res.json()));
+    next = nextLink(res.headers.get('link'));
+  }
+  return out;
+}
+
+async function liveCounts(owner) {
+  const key = 'live:' + owner.toLowerCase();
+  try {
+    const c = JSON.parse(sessionStorage.getItem(key) || 'null');
+    if (c && Date.now() - c.at < 10 * 60000) return c;
+  } catch {}
+  const repos = (await getAll(`https://api.github.com/users/${encodeURIComponent(owner)}/repos?per_page=100&type=owner`))
+    .filter(r => !r.fork).map(r => r.name).sort();
+  const r = {};
+  for (const name of repos) {
+    const counts = releaseCounts(await getAll(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/releases?per_page=100`));
+    if (Object.keys(counts).length) r[name] = counts;
+  }
+  const c = { at: Date.now(), r };
+  try { sessionStorage.setItem(key, JSON.stringify(c)); } catch {}
+  return c;
+}
+
+async function goLive() {
+  if (!viewOwner) return;
+  const b = $('liveBtn');
+  b.disabled = true;
+  b.textContent = tr('liveBusy');
+  try {
+    const c = await liveCounts(viewOwner);
+    liveAt = c.at;
+    history = withLive(history || { owner: viewOwner, days: [] }, c.r, c.at);
+    history.owner = viewOwner;
+    model = buildModel(history);
+    const at = new Date(c.at).toLocaleTimeString(lang === 'zh' ? 'zh-TW' : 'en-US', { hour: '2-digit', minute: '2-digit' });
+    if (history.days.length === 1) note('', 'liveOnly', viewOwner);
+    else note('', 'liveNote', at);
+  } catch (e) {
+    if (e.message === 'rate') note('bad', 'rateLimit', new Date(e.reset).toLocaleTimeString(lang === 'zh' ? 'zh-TW' : 'en-US', { hour: '2-digit', minute: '2-digit' }));
+    else if (e.message === '404') note('bad', 'notFound', viewOwner);
+    else note('bad', 'fetchFail', e.message);
+  }
+  b.disabled = false;
+  render();
+}
+
+async function start() {
+  setLang(recall('lang') || pickLang(navigator.languages || [navigator.language]));
+  const user = new URLSearchParams(location.search).get('user');
+  try {
+    const res = await fetch('data/history.json', { cache: 'no-cache' });
+    if (res.ok) history = await res.json();
+  } catch {}
+  const r = Number(recall('range'));
+  if ([0, 30, 90, 365].includes(r) && recall('range') !== null) range = r;
+  if (user && validUser(user) && (!history || String(history.owner).toLowerCase() !== user.toLowerCase())) {
+    viewOwner = user;
+    history = null;
+    model = buildModel(null);
+    applyLang();
+    goLive();
+    return;
+  }
+  viewOwner = (history && history.owner) || '';
+  model = buildModel(history);
+  if (!model.dates.length) note('warn', 'noData');
+  else {
+    const late = staleDays(model.dates[model.dates.length - 1], localDay(Date.now()));
+    if (late >= 2) note('warn', 'stale', dateLabel(model.dates[model.dates.length - 1], true), late);
+  }
+  applyLang();
+}
+
+// ---------- wiring ----------
+$('liveBtn').onclick = goLive;
+$('repoSel').onchange = () => { repoPick = $('repoSel').value; render(); };
+$('range').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  range = Number(b.dataset.v);
+  store('range', String(range));
+  render();
+});
+$('rows').addEventListener('click', e => {
+  if (e.target.closest('a')) return;
+  const row = e.target.closest('[data-repo]');
+  if (row) pickRepo(row.dataset.repo);
+});
+$('rows').addEventListener('keydown', e => {
+  const row = e.target.closest('[data-repo]');
+  if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pickRepo(row.dataset.repo); }
+});
+$('userForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const u = $('userIn').value.trim();
+  if (validUser(u)) location.search = '?user=' + encodeURIComponent(u);
+});
+document.querySelectorAll('footer [data-lang]').forEach(b => b.addEventListener('click', () => {
+  setLang(b.dataset.lang);
+  store('lang', lang);
+  applyLang();
+}));
+const chart = $('chart');
+chart.addEventListener('pointermove', e => {
+  const rect = chart.getBoundingClientRect();
+  showTip(nearest(((e.clientX - rect.left) / rect.width) * (chartGeom ? chartGeom.W : rect.width)));
+});
+chart.addEventListener('pointerleave', () => showTip(-1));
+chart.addEventListener('focus', () => { if (chartGeom) showTip(chartGeom.pts.length - 1); });
+chart.addEventListener('blur', () => showTip(-1));
+chart.addEventListener('keydown', e => {
+  if (!chartGeom) return;
+  const n = chartGeom.pts.length;
+  if (e.key === 'ArrowLeft') showTip(Math.max(0, (tipIndex < 0 ? n : tipIndex) - 1));
+  else if (e.key === 'ArrowRight') showTip(Math.min(n - 1, tipIndex + 1));
+  else return;
+  e.preventDefault();
+});
+let resizeTimer = 0;
+new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderChart, 60); }).observe(chart);
+
+start();
+</script>
+</body>
+</html>
